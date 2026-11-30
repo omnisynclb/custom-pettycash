@@ -10,6 +10,7 @@
   "reminder_message",
   "whish_mail_tab",
   "whish_email",
+  "whish_email_cc",
   "whish_email_subject",
   "whish_email_message",
   "enable_automatic_whish_email",
@@ -29,6 +30,12 @@
   "signature_2_image"
  ],
  "fields": [
+  {
+   "fieldname": "whish_email_cc",
+   "fieldtype": "Table",
+   "label": "Whish Email CC",
+   "options": "Petty Cash Whish Email CC"
+  },
   {
    "fieldname": "reminders_tab",
    "fieldtype": "Tab Break",

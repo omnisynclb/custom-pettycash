@@ -51,6 +51,7 @@
    "fieldtype": "Column Break"
   },
   {
+   "description": "Expense period runs from the 21st of the previous month through the 20th of this month.",
    "fieldname": "month_name",
    "fieldtype": "Select",
    "in_list_view": 1,

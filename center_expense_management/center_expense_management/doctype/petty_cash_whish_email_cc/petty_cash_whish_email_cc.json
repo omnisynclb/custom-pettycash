@@ -1,0 +1,19 @@
+{
+ "doctype": "DocType",
+ "name": "Petty Cash Whish Email CC",
+ "module": "Center Expense Management",
+ "istable": 1,
+ "editable_grid": 1,
+ "field_order": ["email"],
+ "fields": [
+  {
+   "fieldname": "email",
+   "fieldtype": "Data",
+   "label": "Email",
+   "options": "Email",
+   "in_list_view": 1,
+   "reqd": 1
+  }
+ ],
+ "permissions": []
+}

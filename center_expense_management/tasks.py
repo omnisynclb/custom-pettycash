@@ -4,12 +4,14 @@ from io import BytesIO
 
 import frappe
 from frappe.utils import (
-    add_days, cint, escape_html, fmt_money, formatdate, get_first_day,
+    cint, escape_html, fmt_money, formatdate, get_first_day,
     get_url_to_list, getdate, money_in_words, now_datetime, today,
 )
 from frappe.utils.pdf import get_pdf
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
+
+from center_expense_management.periods import settlement_period
 
 
 def create_monthly_petty_cash_whish():
@@ -265,6 +267,7 @@ def _send_whish_excel(whish_name):
     context = _get_whish_letter_context(whish)
     frappe.sendmail(
         recipients=[settings.whish_email],
+        cc=[row.email for row in settings.whish_email_cc],
         subject=_render_template(settings.whish_email_subject, context),
         message="<p>" + _render_template(settings.whish_email_message, context, html=True) + "</p>",
         attachments=[
@@ -283,8 +286,7 @@ def _get_whish_letter_context(whish):
     currency = next(iter(currencies), "USD")
     total = sum(row.salary_received_net or 0 for row in whish.employees)
     month = getdate(whish.month_and_year)
-    period_end = add_days(get_first_day(month), 19)
-    period_start = add_days(get_first_day(month), -10)
+    period_start, period_end = settlement_period(month)
     reference = f"LSA-PC-{month:%Y-%m}"
     settings = frappe.get_single("Petty Cash Settings")
 

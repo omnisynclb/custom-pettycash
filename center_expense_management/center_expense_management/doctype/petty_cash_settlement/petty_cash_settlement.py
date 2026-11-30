@@ -12,6 +12,7 @@ from frappe.utils import cint, cstr, escape_html, flt, formatdate, validate_emai
 from frappe.utils.pdf import get_pdf
 
 from center_expense_management.permissions import can_review_all, employee_for_user
+from center_expense_management.periods import settlement_period
 
 
 BUSINESS_FIELDS = {
@@ -345,6 +346,7 @@ class PettyCashSettlement(Document):
                 "At least one expense is required."
             )
 
+        period_start, period_end = settlement_period(frappe.utils.getdate(self.month))
         for expense in self.expenses:
 
             if not expense.amount or expense.amount <= 0:
@@ -367,8 +369,11 @@ class PettyCashSettlement(Document):
                 if not receipt or not receipt.is_private:
                     frappe.throw(f"Expense row {expense.idx}: Receipt must be a valid private File attachment.")
 
-            if frappe.utils.get_first_day(expense.expense_date) != frappe.utils.get_first_day(self.month):
-                frappe.throw(f"Expense row {expense.idx}: Expense Date must be in the settlement month.")
+            if not expense.expense_date or not period_start <= frappe.utils.getdate(expense.expense_date) <= period_end:
+                frappe.throw(
+                    f"Expense row {expense.idx}: Expense Date must be between "
+                    f"{formatdate(period_start)} and {formatdate(period_end)}, inclusive."
+                )
 
     def calculate_totals(self):
         total = sum(

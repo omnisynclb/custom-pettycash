@@ -384,7 +384,7 @@ class RepositoryContractTests(unittest.TestCase):
 		self.assertIn("def generate_whish_pdf_attachment", tasks)
 		self.assertIn("def get_whish_pdf_preview", tasks)
 		self.assertIn('"pdf": generate_whish_pdf_attachment', tasks)
-		self.assertIn("period_start = add_days(get_first_day(month), -10)", tasks)
+		self.assertIn("period_start, period_end = settlement_period(month)", tasks)
 		self.assertIn("refreshes the attachment only and never sends an email", tasks)
 
 		whish_client = (

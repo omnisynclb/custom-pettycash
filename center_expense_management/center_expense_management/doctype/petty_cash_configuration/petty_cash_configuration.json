@@ -119,6 +119,10 @@
  "owner": "Administrator",
  "permissions": [
   {
+   "role": "LSA Finance Approver",
+   "read": 1
+  },
+  {
    "create": 1,
    "delete": 1,
    "email": 1,

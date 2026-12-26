@@ -27,6 +27,7 @@ BUSINESS_FIELDS = {
 }
 
 EXPENSE_BUSINESS_FIELDS = (
+    "cost_center",
     "expense_item",
     "expense_date",
     "invoice_number",
@@ -53,6 +54,8 @@ class PettyCashSettlement(Document):
             )
 
     def validate(self):
+        if self.has_value_changed("payment_statement") and self.payment_statement:
+            frappe.throw("Use Complete Payment to attach the payment statement.")
         self.bind_center_officer_to_user()
         self.protect_initial_finance_fields()
         self.set_settlement_month()
@@ -101,8 +104,10 @@ class PettyCashSettlement(Document):
         )
 
     def on_update(self):
+        if self.has_value_changed("workflow_state"):
+            self.notify_approver()
         for expense in self.expenses:
-            if not expense.receipt:
+            if not expense.receipt or not expense.receipt.startswith("/private/files/"):
                 continue
             upload = self.get_pending_receipt(expense.receipt)
             if upload:
@@ -113,6 +118,42 @@ class PettyCashSettlement(Document):
 
         if self.workflow_state == "Approved for Whish Payment" and self.has_value_changed("workflow_state"):
             self.update_petty_cash_whish()
+
+    def notify_approver(self):
+        roles = {
+            "Pending Accountant Review": "LSA Accountant",
+            "Pending Finance Review": "LSA Finance Approver",
+            "Pending Operations Approval": "LSA Operations Manager",
+            "Pending Director Approval": "LSA Executive Director",
+            "Approved for Whish Payment": "LSA Finance Approver",
+        }
+        role = roles.get(self.workflow_state)
+        if role:
+            self.notify_role(role, self.workflow_state)
+        elif self.workflow_state == "Draft" and self.get_doc_before_save():
+            user = frappe.db.get_value("Employee", self.center_officer, "user_id")
+            if user and frappe.db.get_value("User", user, "enabled"):
+                self.send_notice([user], "Returned for correction")
+
+    def notify_role(self, role, stage):
+        from frappe.utils.user import get_users_with_role
+
+        users = [
+            user for user in get_users_with_role(role)
+            if user != self.owner and frappe.has_permission(self.doctype, "read", self, user=user)
+        ]
+        self.send_notice(users, stage)
+
+    def send_notice(self, users, stage):
+        if users:
+            url = frappe.utils.get_url(f"/desk/petty-cash-settlement/{self.name}")
+            frappe.sendmail(
+                recipients=users,
+                subject=f"{self.name} – {stage}",
+                message=f'<p>{escape_html(stage)}</p><a href="{escape_html(url)}">Open settlement</a>',
+                reference_doctype=self.doctype,
+                reference_name=self.name,
+            )
 
     def get_pending_receipt(self, file_url):
         return frappe.db.get_value(
@@ -346,6 +387,10 @@ class PettyCashSettlement(Document):
                 "At least one expense is required."
             )
 
+        before = self.get_doc_before_save()
+        if before and before.workflow_state != "Draft" and self.workflow_state == "Draft":
+            # A return must allow the officer to correct legacy dates and missing invoices.
+            return
         period_start, period_end = settlement_period(frappe.utils.getdate(self.month))
         for expense in self.expenses:
 
@@ -355,19 +400,23 @@ class PettyCashSettlement(Document):
                 )
 
 
-            if not expense.receipt and (self.workflow_state or "Draft") != "Draft":
+            if not expense.receipt:
                 frappe.throw(
                     f"Receipt is required for expense row {expense.idx}."
                 )
 
-            if expense.receipt:
-                if self.is_new() and not self.get_pending_receipt(expense.receipt):
-                    frappe.throw(f"Expense row {expense.idx}: Upload your receipt as a private file.")
-                receipt = frappe.db.get_value(
-                    "File", {"file_url": expense.receipt}, ["name", "is_private"], as_dict=True
-                )
-                if not receipt or not receipt.is_private:
-                    frappe.throw(f"Expense row {expense.idx}: Receipt must be a valid private File attachment.")
+            if expense.cost_center:
+                center = frappe.get_cached_doc("Cost Center", expense.cost_center)
+                if center.disabled or center.is_group or center.company != self.company:
+                    frappe.throw(f"Expense row {expense.idx}: Select an active cost center for this company.")
+            attached = frappe.db.exists("File", {
+                "file_url": expense.receipt,
+                "is_private": 1,
+                "attached_to_doctype": self.doctype,
+                "attached_to_name": self.name,
+            })
+            if not attached and not self.get_pending_receipt(expense.receipt):
+                frappe.throw(f"Expense row {expense.idx}: Upload a private invoice copy for this settlement.")
 
             if not expense.expense_date or not period_start <= frappe.utils.getdate(expense.expense_date) <= period_end:
                 frappe.throw(
@@ -487,14 +536,7 @@ class PettyCashSettlement(Document):
         journal_entry.petty_cash_center_officer = self.center_officer
         journal_entry.petty_cash_center_officer_name = employee_name
 
-        journal_entry.append(
-            "accounts",
-            {
-                "account": self.account,
-                "debit_in_account_currency": self.total_expenses,
-                "cost_center": self.cost_center,
-            },
-        )
+        self.add_expense_lines(journal_entry)
 
         journal_entry.append(
             "accounts",
@@ -509,8 +551,70 @@ class PettyCashSettlement(Document):
 
         self.db_set("journal_entry", journal_entry.name)
         self.db_set("payment_status", "Pending Journal Entry")
+        self.notify_role("LSA Accountant", "Payment statement and payment date required")
 
         return journal_entry.name
+
+    def add_expense_lines(self, journal):
+        for expense in self.expenses:
+            journal.append("accounts", {
+                "account": self.account,
+                "debit_in_account_currency": expense.amount,
+                "cost_center": expense.cost_center or self.cost_center,
+                "user_remark": expense.expense_item,
+            })
+
+    @frappe.whitelist(methods=["POST"])
+    def complete_payment(self, payment_date, payment_statement):
+        if not {"LSA Accountant", "System Manager"}.intersection(frappe.get_roles()):
+            frappe.throw("Only Accounting can complete this payment.", frappe.PermissionError)
+        settlement = frappe.get_doc(self.doctype, self.name, for_update=True)
+        settlement.check_permission("write")
+        if (settlement.docstatus != 1 or settlement.payment_status != "Pending Journal Entry"
+                or not settlement.journal_entry):
+            frappe.throw("This settlement is not awaiting payment confirmation.")
+        if not payment_date or not payment_statement or not payment_statement.startswith("/private/files/"):
+            frappe.throw("Payment date and payment statement are required.")
+        upload = settlement.get_pending_receipt(payment_statement)
+        if not upload:
+            frappe.throw("Upload a new private payment statement.")
+        journal = frappe.get_doc("Journal Entry", settlement.journal_entry, for_update=True)
+        if journal.docstatus != 0 or journal.petty_cash_settlement != settlement.name:
+            frappe.throw("The linked Journal Entry must be a draft for this settlement.")
+        if len(journal.accounts) == 2 and len(settlement.expenses) > 1:
+            debit = journal.accounts[0]
+            credit = journal.accounts[1]
+            if (debit.account != settlement.account or credit.account != settlement.payment_account
+                    or debit.debit_in_account_currency != settlement.total_expenses
+                    or credit.credit_in_account_currency != settlement.total_expenses):
+                frappe.throw("The journal total differs from the settlement.")
+            journal.set("accounts", [])
+            settlement.add_expense_lines(journal)
+            journal.append("accounts", {
+                "account": credit.account,
+                "credit_in_account_currency": credit.credit_in_account_currency,
+                "cost_center": credit.cost_center,
+            })
+        if len(journal.accounts) != len(settlement.expenses) + 1:
+            frappe.throw("The journal lines differ from the settlement.")
+        for line, expense in zip(journal.accounts, settlement.expenses):
+            if (line.account != settlement.account or line.debit_in_account_currency != expense.amount
+                    or line.cost_center != (expense.cost_center or settlement.cost_center)):
+                frappe.throw(f"Journal debit does not match expense row {expense.idx}.")
+        credit = journal.accounts[-1]
+        if (credit.account != settlement.payment_account
+                or credit.credit_in_account_currency != settlement.total_expenses):
+            frappe.throw("The journal credit differs from the settlement.")
+        frappe.db.set_value("File", upload, {
+            "attached_to_doctype": settlement.doctype,
+            "attached_to_name": settlement.name,
+            "attached_to_field": "payment_statement",
+        })
+        settlement.db_set("payment_statement", payment_statement)
+        journal.posting_date = frappe.utils.getdate(payment_date)
+        journal.flags.petty_cash_closing = True
+        journal.flags.ignore_permissions = True
+        journal.submit()
 
     def cancel_payment_artifacts(self):
         if self.journal_entry:

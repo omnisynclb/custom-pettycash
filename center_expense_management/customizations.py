@@ -35,6 +35,19 @@ def sync_supplier_permissions():
 	frappe.clear_cache(doctype="Supplier")
 
 
+def sync_finance_link_permissions():
+	# Finance needs to select ledger accounts and read their balances.
+	role = "LSA Finance Approver"
+	for doctype, access in (("Account", "read"), ("Cost Center", "select"), ("Supplier", "select")):
+		filters = {"parent": doctype, "role": role, "permlevel": 0, "if_owner": 0}
+		name = frappe.db.get_value("Custom DocPerm", filters, "name")
+		if not name:
+			name = add_permission(doctype, role, ptype=access)
+			frappe.db.set_value("Custom DocPerm", name, "export", 0)
+		frappe.db.set_value("Custom DocPerm", name, access, 1)
+		frappe.clear_cache(doctype=doctype)
+
+
 def sync_journal_entry_fields():
 	create_custom_fields(
 		{
@@ -98,9 +111,16 @@ def sync_journal_entry_fields():
 		)
 
 
+def require_payment_statement(doc, method=None):
+	if doc.get("petty_cash_settlement") and not doc.flags.get("petty_cash_closing"):
+		frappe.throw("Enter the payment date and attach the payment statement using Complete Payment on the settlement.")
+
+
 def close_petty_cash_payment(doc, method=None):
 	if not doc.get("petty_cash_settlement"):
 		return
+	if frappe.db.get_value("Petty Cash Settlement", doc.petty_cash_settlement, "journal_entry") != doc.name:
+		frappe.throw("This Journal Entry is not linked to the active settlement payment.")
 	frappe.db.set_value(
 		"Petty Cash Settlement",
 		doc.petty_cash_settlement,
@@ -136,6 +156,7 @@ def reopen_petty_cash_payment(doc, method=None):
 			"workflow_state": "Approved for Whish Payment",
 			"payment_status": "Pending Journal Entry",
 			"payment_date": None,
+			"payment_statement": None,
 		},
 		update_modified=False,
 	)

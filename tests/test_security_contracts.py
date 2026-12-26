@@ -258,7 +258,7 @@ class RepositoryContractTests(unittest.TestCase):
 			"center_expense_management/center_expense_management/doctype/"
 			"petty_cash_expense/petty_cash_expense.json"
 		)
-		self.assertNotIn("cost_center", {field["fieldname"] for field in expense["fields"]})
+		self.assertIn("cost_center", {field["fieldname"] for field in expense["fields"]})
 
 		settlement = self.load_json(
 			"center_expense_management/center_expense_management/doctype/"

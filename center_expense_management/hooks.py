@@ -56,6 +56,7 @@ scheduler_events = {
 
 doc_events = {
     "Journal Entry": {
+        "before_submit": "center_expense_management.customizations.require_payment_statement",
         "on_submit": "center_expense_management.customizations.close_petty_cash_payment",
         "on_cancel": "center_expense_management.customizations.reopen_petty_cash_payment",
     }
@@ -64,6 +65,7 @@ doc_events = {
 after_migrate = [
     "center_expense_management.customizations.sync_journal_entry_fields",
     "center_expense_management.customizations.sync_supplier_permissions",
+    "center_expense_management.customizations.sync_finance_link_permissions",
     "center_expense_management.workspace.restore.run",
 ]
 # Apps

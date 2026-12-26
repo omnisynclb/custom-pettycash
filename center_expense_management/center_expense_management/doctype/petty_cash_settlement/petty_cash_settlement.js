@@ -12,6 +12,9 @@ frappe.ui.form.on('Petty Cash Settlement', {
     },
 
     setup: function(frm) {
+        frm.set_query('cost_center', 'expenses', () => ({
+            filters: {company: frm.doc.company, disabled: 0, is_group: 0}
+        }));
         frm.set_query('account', function() {
             return {
                 filters: {
@@ -34,7 +37,18 @@ frappe.ui.form.on('Petty Cash Settlement', {
     onload_post_render: function(frm) {
         const grid = frm.fields_dict.expenses.grid.wrapper.get(0);
         grid.addEventListener('click', function(event) {
-            if (!frm.is_new() || !event.target.closest('[data-fieldname="receipt"] .btn-attach')) {
+            const invoice = event.target.closest('[data-fieldname="receipt"] .static-area, [data-fieldname="receipt"] .attached-file-link');
+            if (invoice) {
+                const name = invoice.closest('.grid-row')?.dataset.name;
+                const url = frm.doc.expenses.find(row => row.name === name)?.receipt;
+                if (url?.startsWith('/private/files/')) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    window.open(encodeURI(url), '_blank', 'noopener,noreferrer');
+                    return;
+                }
+            }
+            if (!event.target.closest('[data-fieldname="receipt"] .btn-attach')) {
                 return;
             }
             const row_name = event.target.closest('.grid-row')?.dataset.name;
@@ -76,12 +90,20 @@ frappe.ui.form.on('Petty Cash Settlement', {
     },
 
     refresh: function(frm) {
+        frm.fields_dict.expenses.grid.update_docfield_property('receipt', 'reqd',
+            frm.is_new() || frm.doc.workflow_state === 'Draft' ? 1 : 0);
         show_center_officer_details(frm, frm.doc.__onload?.center_officer_details);
         if (frm.is_new()) {
             calculate_totals(frm);
         }
         configure_account_information(frm);
         configure_payment_information(frm);
+        const pending = frm.doc.payment_status === 'Pending Journal Entry';
+        frm.toggle_display('payment_date', pending || Boolean(frm.doc.payment_date));
+        frm.toggle_display('payment_statement', Boolean(frm.doc.payment_statement));
+        if (pending && frappe.user_roles.some(role => ['LSA Accountant', 'System Manager'].includes(role))) {
+            frm.add_custom_button(__('Complete Payment'), () => complete_payment(frm));
+        }
 
         frm.set_df_property('amount', 'read_only', 1);
         frm.set_df_property('payment_date', 'read_only', 1);
@@ -101,12 +123,6 @@ frappe.ui.form.on('Petty Cash Settlement', {
 
     account: function(frm) {
         load_account_balance(frm);
-    },
-
-    payment_status: function(frm) {
-        if (frm.doc.payment_status === "Paid") {
-            frm.set_value("payment_date", frappe.datetime.get_today());
-        }
     },
 
     before_workflow_action: function(frm) {
@@ -241,6 +257,24 @@ function configure_account_information(frm) {
 
     frm.toggle_display('expense_account_section', visible_states.includes(state));
     frm.set_df_property('account', 'read_only', !finance_can_edit);
+}
+
+function complete_payment(frm) {
+    const dialog = new frappe.ui.Dialog({
+        title: __('Complete Payment'),
+        fields: [
+            {fieldname: 'payment_date', label: __('Payment Date'), fieldtype: 'Date', reqd: 1},
+            {fieldname: 'payment_statement', label: __('Payment Statement'), fieldtype: 'Attach',
+                reqd: 1, options: {make_attachments_public: false}}
+        ],
+        primary_action_label: __('Submit Journal Entry'),
+        async primary_action(values) {
+            await frm.call('complete_payment', values);
+            dialog.hide();
+            await frm.reload_doc();
+        }
+    });
+    dialog.show();
 }
 
 function configure_payment_information(frm) {

@@ -38,10 +38,17 @@
   "payment_information_section",
   "payment_method",
   "payment_date",
+  "payment_statement",
   "journal_entry",
   "payment_status"
  ],
  "fields": [
+  {
+   "fieldname": "payment_statement",
+   "fieldtype": "Attach",
+   "label": "Payment Statement",
+   "read_only": 1
+  },
   {
    "fieldname": "center_officer_details",
    "fieldtype": "HTML"
@@ -323,6 +330,7 @@
    "read": 1,
    "report": 1,
    "role": "LSA Finance Approver",
+   "submit": 1,
    "write": 1
   },
   {
